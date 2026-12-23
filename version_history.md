@@ -1,6 +1,14 @@
 # DBConsole Version History
 
-Version summary from `1.0.2a` to `1.1.22`.
+Version summary from `1.0.2a` to `1.1.23`.
+
+## 1.1.23 Summary
+
+Version `1.1.23` updates the HeatWave monitoring charts.
+
+- The load-state pie chart shows counts and percentages for loaded, partial, and unavailable tables. The displayed percentages add up to 100% when tables are tracked.
+- Node memory bars show used memory against each node's allocated capacity on a fixed 0–100% scale. When capacity is unavailable, the chart shows the reported usage in bytes.
+- Both charts are available in pop-out views and include percentages in their CSV downloads.
 
 ## 1.1.22 Summary
 

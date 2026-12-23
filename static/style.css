@@ -1994,6 +1994,60 @@ dialog.management-dialog::backdrop {
   border-radius: 999px;
 }
 
+.load-state-chart {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  align-items: center;
+  gap: 16px;
+}
+
+.load-state-pie {
+  display: block;
+  width: min(100%, 10rem);
+  justify-self: center;
+}
+
+.load-state-legend {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.load-state-legend li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 2px 8px;
+  align-items: baseline;
+  font-size: .9rem;
+}
+
+.load-state-legend small {
+  grid-column: 2 / -1;
+  color: var(--muted);
+}
+
+.capacity-axis {
+  display: flex;
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: .8rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.capacity-track {
+  display: block;
+  width: 100%;
+  height: 14px;
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.capacity-available { fill: #e6ded4; }
+.capacity-used { fill: #237d75; }
+.capacity-over-limit { fill: var(--danger); }
+
 .hidden-chart-actions {
   display: flex;
   flex-wrap: wrap;

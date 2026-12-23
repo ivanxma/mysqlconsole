@@ -1461,14 +1461,6 @@ def fetch_replication_channel_lag_rows():
 
 
 def fetch_heatwave_load_distribution():
-    def normalize_progress(value):
-        numeric = _extract_numeric(value, None)
-        if numeric is None:
-            return None
-        if 0.0 <= numeric <= 1.0:
-            return numeric * 100.0
-        return numeric
-
     column_lookup = fetch_table_column_lookup("performance_schema", "rpd_tables")
     progress_column = _first_available_column(
         column_lookup,
@@ -1482,30 +1474,6 @@ def fetch_heatwave_load_distribution():
             "availability_percent",
         ],
     )
-    if progress_column:
-        rows = execute_query(
-            f"SELECT {quote_identifier(progress_column)} AS progress_value FROM performance_schema.rpd_tables"
-        )
-        loaded = partial = not_loaded = 0
-        for row in rows:
-            progress_value = normalize_progress(row.get("progress_value"))
-            if progress_value is None:
-                not_loaded += 1
-                continue
-            if progress_value >= 99.999:
-                loaded += 1
-            elif progress_value > 0:
-                partial += 1
-            else:
-                not_loaded += 1
-        return {
-            "loaded": loaded,
-            "partial": partial,
-            "not_loaded": not_loaded,
-            "total_tables": loaded + partial + not_loaded,
-            "source": progress_column,
-        }
-
     status_column = _first_available_column(
         column_lookup,
         [
@@ -1515,28 +1483,48 @@ def fetch_heatwave_load_distribution():
             "availability_status",
         ],
     )
-    if status_column:
+    if progress_column or status_column:
+        selected_columns = [
+            f"{quote_identifier(column)} AS {alias}"
+            for column, alias in ((status_column, "status_value"), (progress_column, "progress_value"))
+            if column
+        ]
         rows = execute_query(
-            f"SELECT {quote_identifier(status_column)} AS status_value FROM performance_schema.rpd_tables"
+            f"SELECT {', '.join(selected_columns)} FROM performance_schema.rpd_tables"
         )
+        state_by_status = {
+            "avail": "loaded",
+            "loading": "partial",
+            "inrecovery": "partial",
+            "noload": "not_loaded",
+            "unloading": "not_loaded",
+            "stale": "not_loaded",
+            "unavail": "not_loaded",
+            "recoveryfailed": "not_loaded",
+        }
         loaded = partial = not_loaded = 0
         for row in rows:
             status_value = str(row.get("status_value") or "").strip().lower()
-            numeric_status = normalize_progress(status_value)
-            if numeric_status is not None:
-                if numeric_status >= 99.999:
-                    loaded += 1
-                elif numeric_status > 0:
-                    partial += 1
-                else:
-                    not_loaded += 1
-                continue
-            if any(token in status_value for token in ("not loaded", "unloaded", "pending", "init")):
-                not_loaded += 1
-            elif any(token in status_value for token in ("partial", "loading", "recover", "progress", "sync")):
-                partial += 1
-            elif any(token in status_value for token in ("loaded", "complete", "available", "active")):
+            state = state_by_status.get(status_value.split("_", 1)[0])
+            if state is None:
+                progress = _extract_numeric(row.get("progress_value"), None)
+                if progress is None:
+                    progress = _extract_numeric(status_value, None)
+                    if progress is not None and 0 <= progress <= 1 and not status_value.endswith("%"):
+                        progress *= 100
+                if progress is not None:
+                    state = "loaded" if progress >= 100 else "partial" if progress > 0 else "not_loaded"
+                elif any(token in status_value for token in ("not loaded", "unloaded", "unavailable", "pending", "init")):
+                    state = "not_loaded"
+                elif any(token in status_value for token in ("partial", "loading", "recover", "progress", "sync")):
+                    state = "partial"
+                elif any(token in status_value for token in ("loaded", "complete", "available", "active")):
+                    state = "loaded"
+
+            if state == "loaded":
                 loaded += 1
+            elif state == "partial":
+                partial += 1
             else:
                 not_loaded += 1
         return {
@@ -1544,7 +1532,7 @@ def fetch_heatwave_load_distribution():
             "partial": partial,
             "not_loaded": not_loaded,
             "total_tables": loaded + partial + not_loaded,
-            "source": status_column,
+            "source": ", ".join(column for column in (status_column, progress_column) if column),
         }
 
     start_column = _first_available_column(column_lookup, ["load_start_timestamp"])
@@ -1657,7 +1645,7 @@ def fetch_heatwave_node_memory_rows():
         node_id_value = _coerce_int(row.get("node_id_value"), None)
         ip_value = str(row.get("ip_value") or "").strip()
         port_value = _coerce_int(row.get("port_value"), None)
-        memory_usage_value = _extract_numeric(row.get("memory_usage_value"), 0) or 0
+        memory_usage_value = _extract_numeric(row.get("memory_usage_value"), None)
         memory_total_value = _extract_numeric(row.get("memory_total_value"), None)
         baserel_memory_usage_value = _extract_numeric(row.get("baserel_memory_usage_value"), None)
         status_value = str(row.get("status_value") or "").strip()
@@ -2079,105 +2067,94 @@ def build_monitoring_replication_latency_chart_card():
 
 def build_heatwave_load_state_chart_card():
     title = "HeatWave Load State"
-    subtitle = "Loaded, partial, and not-loaded HeatWave tables."
+    subtitle = "Share of tables tracked in HeatWave."
     try:
         distribution = fetch_heatwave_load_distribution()
+        states = (
+            ("Loaded", "loaded", "#237d75"),
+            ("Partial / Loading", "partial", "#b87817"),
+            ("Not Loaded / Unavailable", "not_loaded", "#9b4a59"),
+        )
+        counts = [distribution[key] for _, key, _ in states]
+        total = sum(counts)
+        percentages = [None] * len(states)
+        if total:
+            # Allocate the rounding remainder so the displayed shares add up to 100.0%.
+            parts = [divmod(count * 1000, total) for count in counts]
+            tenths = [quotient for quotient, _ in parts]
+            by_remainder = sorted(range(len(parts)), key=lambda index: parts[index][1], reverse=True)
+            for index in by_remainder[:1000 - sum(tenths)]:
+                tenths[index] += 1
+            percentages = [value / 10 for value in tenths]
+
         return _chart_card(
             "heatwave_load_state",
             title,
             subtitle,
-            "bars",
-            unit="count",
+            "pie",
             bars=[
-                {
-                    "label": "Loaded (100%)",
-                    "value": distribution["loaded"],
-                    "display": _format_count(distribution["loaded"]),
-                    "color": "#2a9d8f",
-                },
-                {
-                    "label": "Partial (>0 <100%)",
-                    "value": distribution["partial"],
-                    "display": _format_count(distribution["partial"]),
-                    "color": "#f4a261",
-                },
-                {
-                    "label": "Not Loaded (0%)",
-                    "value": distribution["not_loaded"],
-                    "display": _format_count(distribution["not_loaded"]),
-                    "color": "#e76f51",
-                },
+                {"label": label, "value": count, "percentage": percentage, "color": color}
+                for (label, _, color), count, percentage in zip(states, counts, percentages)
             ],
-            details=[
-                f"Tracked tables: {_format_count(distribution['total_tables'])}",
-                f"Source field: {distribution['source']}",
-            ],
+            details=[f"Tracked tables: {_format_count(total)}", f"Source fields: {distribution['source']}"],
         )
     except Exception as error:
-        return _chart_card("heatwave_load_state", title, subtitle, "bars", unit="count", error=str(error))
+        return _chart_card("heatwave_load_state", title, subtitle, "pie", error=str(error))
 
 
 def build_heatwave_node_memory_chart_card():
     title = "HeatWave Node Memory"
-    subtitle = "Current MEMORY_USAGE by HeatWave node from performance_schema.rpd_nodes."
+    subtitle = "Used memory as a share of each node’s allocated capacity."
     try:
         rows = fetch_heatwave_node_memory_rows()
-        total_used_bytes = sum(row["memory_usage_bytes"] for row in rows)
-        total_capacity_bytes = sum((row["memory_total_bytes"] or 0) for row in rows)
-        total_baserel_bytes = sum((row["baserel_memory_usage_bytes"] or 0) for row in rows)
-        unavailable_nodes = [
-            row for row in rows if row["status"] and not str(row["status"]).strip().upper().startswith("AVAIL_")
-        ]
-        highest_node = max(rows, key=lambda item: item["memory_usage_bytes"], default=None)
+        bars = []
+        for row in rows:
+            used = row["memory_usage_bytes"]
+            capacity = row["memory_total_bytes"]
+            if used is None or used < 0:
+                used = None
+            if capacity is None or capacity <= 0:
+                capacity = None
+            percentage = 100 * used / capacity if used is not None and capacity is not None else None
+            display = "Usage unavailable" if used is None else _format_bytes(used)
+            if capacity is not None:
+                display += f" / {_format_bytes(capacity)}"
+            if percentage is not None:
+                display += f" ({percentage:.1f}%)"
+
+            bars.append({
+                "label": row["label"],
+                "value": used,
+                "capacity": capacity,
+                "percentage": percentage,
+                "display": display,
+                "status": row["status"],
+            })
 
         details = [
             f"Nodes returned: {_format_count(len(rows))}",
             "Source: performance_schema.rpd_nodes",
         ]
-        if total_capacity_bytes > 0:
-            cluster_usage_pct = (total_used_bytes / total_capacity_bytes) * 100.0
-            details.append(
-                f"Cluster memory usage: {_format_bytes(total_used_bytes)} of {_format_bytes(total_capacity_bytes)} ({cluster_usage_pct:.1f}%)"
-            )
-        else:
-            details.append(f"Cluster memory usage: {_format_bytes(total_used_bytes)}")
-        if total_baserel_bytes > 0:
-            details.append(f"Base relation memory usage: {_format_bytes(total_baserel_bytes)}")
-        if highest_node:
-            details.append(
-                f"Top node: {highest_node['label']} at {_format_bytes(highest_node['memory_usage_bytes'])}"
-            )
-        if unavailable_nodes:
-            details.append(f"Nodes with non-AVAIL status: {_format_count(len(unavailable_nodes))}")
-        else:
-            details.append("All node statuses are AVAIL_.")
+        reported_usage = [bar for bar in bars if bar["value"] is not None]
+        if reported_usage:
+            total_used = sum(bar["value"] for bar in reported_usage)
+            if all(bar["percentage"] is not None for bar in bars):
+                total_capacity = sum(bar["capacity"] for bar in bars)
+                details.append(
+                    f"Cluster memory usage: {_format_bytes(total_used)} of {_format_bytes(total_capacity)} "
+                    f"({100 * total_used / total_capacity:.1f}%)"
+                )
+            else:
+                details.append(f"Reported node memory usage: {_format_bytes(total_used)}")
+            highest_node = max(reported_usage, key=lambda bar: bar["value"])
+            details.append(f"Highest memory use: {highest_node['label']} at {_format_bytes(highest_node['value'])}")
+        total_baserel = sum(row["baserel_memory_usage_bytes"] or 0 for row in rows)
+        if total_baserel > 0:
+            details.append(f"Base relation memory usage: {_format_bytes(total_baserel)}")
 
-        return _chart_card(
-            "heatwave_node_memory",
-            title,
-            subtitle,
-            "bars",
-            unit="bytes",
-            bars=[
-                {
-                    "label": row["label"],
-                    "value": row["memory_usage_bytes"],
-                    "display": (
-                        f"{_format_bytes(row['memory_usage_bytes'])} of {_format_bytes(row['memory_total_bytes'])} "
-                        f"({(row['memory_usage_bytes'] / row['memory_total_bytes']) * 100.0:.1f}%)"
-                        if row["memory_total_bytes"]
-                        else _format_bytes(row["memory_usage_bytes"])
-                    ),
-                    "color": "#2a9d8f"
-                    if str(row["status"]).strip().upper().startswith("AVAIL_")
-                    else "#e76f51",
-                }
-                for row in rows
-            ],
-            details=details,
-        )
+        return _chart_card("heatwave_node_memory", title, subtitle, "capacity", unit="bytes", bars=bars, details=details)
     except Exception as error:
-        return _chart_card("heatwave_node_memory", title, subtitle, "bars", unit="bytes", error=str(error))
+        return _chart_card("heatwave_node_memory", title, subtitle, "capacity", unit="bytes", error=str(error))
 
 
 def build_heatwave_query_timing_chart_card():

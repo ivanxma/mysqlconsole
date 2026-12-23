@@ -403,13 +403,88 @@
       `;
     }
 
+    function renderPieChart(card) {
+      const total = card.bars.reduce((sum, slice) => sum + slice.value, 0);
+      if (!total) {
+        return '<p class="helper-text chart-empty-state">No HeatWave tables are tracked.</p>';
+      }
+
+      const radius = 58;
+      const center = 60;
+      const pointAt = (angle) => [center + Math.cos(angle) * radius, center + Math.sin(angle) * radius];
+      let angle = -Math.PI / 2;
+      const slices = card.bars.filter((slice) => slice.value > 0).map((slice) => {
+        const color = escapeHtml(slice.color);
+        const label = escapeHtml(`${slice.label}: ${slice.percentage.toFixed(1)}%`);
+        if (slice.value === total) {
+          return `<circle cx="60" cy="60" r="58" fill="${color}"><title>${label}</title></circle>`;
+        }
+        const start = pointAt(angle);
+        const sweep = 2 * Math.PI * slice.value / total;
+        angle += sweep;
+        const end = pointAt(angle);
+        return `<path d="M 60 60 L ${start.join(" ")} A 58 58 0 ${sweep > Math.PI ? 1 : 0} 1 ${end.join(" ")} Z" fill="${color}"><title>${label}</title></path>`;
+      });
+
+      return `
+        <div class="load-state-chart">
+          <svg class="load-state-pie" viewBox="0 0 120 120" role="img" aria-label="HeatWave table load distribution">
+            ${slices.join("")}
+          </svg>
+          <ul class="load-state-legend">
+            ${card.bars.map((slice) => `
+              <li>
+                <svg class="legend-swatch" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="6" fill="${escapeHtml(slice.color)}"></circle></svg>
+                <span>${escapeHtml(slice.label)}</span>
+                <strong>${slice.percentage.toFixed(1)}%</strong>
+                <small>${formatNumber(slice.value)} ${slice.value === 1 ? "table" : "tables"}</small>
+              </li>
+            `).join("")}
+          </ul>
+        </div>
+      `;
+    }
+
+    function renderCapacityBars(card) {
+      if (!card.bars.length) {
+        return '<p class="helper-text chart-empty-state">No HeatWave nodes were returned.</p>';
+      }
+      return `
+        <div class="bar-chart-list">
+          ${card.bars.some((bar) => bar.percentage !== null) ? '<div class="capacity-axis" aria-hidden="true"><span>0%</span><span>50%</span><span>100%</span></div>' : ""}
+          ${card.bars.map((bar) => {
+            const percent = bar.percentage;
+            const width = Math.min(percent, 100);
+            return `
+              <div class="bar-chart-row">
+                <div class="bar-chart-labels">
+                  <span>${escapeHtml(bar.label)}</span>
+                  <strong>${escapeHtml(bar.display)}</strong>
+                </div>
+                ${percent !== null ? `
+                  <svg class="capacity-track" viewBox="0 0 100 10" preserveAspectRatio="none" role="meter"
+                       aria-label="${escapeHtml(bar.label)} memory utilization" aria-valuemin="0"
+                       aria-valuemax="100" aria-valuenow="${width}" aria-valuetext="${percent.toFixed(1)}%">
+                    <rect class="capacity-available" width="100" height="10"></rect>
+                    <rect class="${percent > 100 ? "capacity-used capacity-over-limit" : "capacity-used"}" width="${width}" height="10"></rect>
+                  </svg>
+                ` : ""}
+                ${bar.capacity === null ? '<span class="helper-text">Capacity unavailable</span>' : ""}
+                ${bar.status ? `<span class="helper-text">Status ${escapeHtml(bar.status)}</span>` : ""}
+              </div>
+            `;
+          }).join("")}
+        </div>
+      `;
+    }
+
     function renderCardBody(card) {
       if (card.error) {
         return `<p class="helper-text">${escapeHtml(card.error)}</p>`;
       }
-      const chartMarkup = card.kind === "bars" ? renderBarChart(card) : renderLineChart(card);
+      const chartRenderer = { bars: renderBarChart, pie: renderPieChart, capacity: renderCapacityBars }[card.kind] || renderLineChart;
       return `
-        ${chartMarkup}
+        ${chartRenderer(card)}
         ${card.kind === "timeseries" ? renderLegend(card) : ""}
         ${renderDetails(card)}
       `;
@@ -483,6 +558,18 @@
     }
 
     function buildCsvRows(card) {
+      if (card.kind === "pie") {
+        return {
+          headers: ["load_state", "tables", "percentage"],
+          rows: card.bars.map((slice) => [slice.label, slice.value, slice.percentage])
+        };
+      }
+      if (card.kind === "capacity") {
+        return {
+          headers: ["node", "used_bytes", "capacity_bytes", "percentage", "status"],
+          rows: card.bars.map((bar) => [bar.label, bar.value, bar.capacity, bar.percentage, bar.status])
+        };
+      }
       if (card.kind === "bars") {
         return {
           headers: ["label", "value", "display"],
@@ -536,6 +623,7 @@
           <head>
             <meta charset="utf-8">
             <title>${escapeHtml(card.title)}</title>
+            <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
             <style nonce="{{ csp_nonce }}">
               body { margin: 0; padding: 24px; background: #f4eee7; color: #211d18; font: 16px/1.4 "Avenir Next", "Segoe UI", sans-serif; }
               .popup-card { background: rgba(255, 251, 246, 0.96); border: 1px solid rgba(33, 29, 24, 0.11); border-radius: 24px; padding: 24px; box-shadow: 0 20px 50px rgba(67, 42, 15, 0.12); }
