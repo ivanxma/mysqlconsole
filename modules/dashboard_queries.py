@@ -27,6 +27,18 @@ HEALTH_MONITOR_REPORTS = (
     ("system_process_stats", "Current MySQL Process Statistics", 50, False),
 )
 
+_TABLE_WITHOUT_PRIMARY_KEY = """
+    t.table_type = 'BASE TABLE'
+    AND t.table_schema NOT IN ('mysql', 'information_schema', 'performance_schema', 'sys')
+    AND t.table_schema NOT LIKE 'mysql@_%' ESCAPE '@'
+    AND NOT EXISTS (
+      SELECT 1 FROM information_schema.statistics AS i
+      WHERE i.table_schema = t.table_schema
+        AND i.table_name = t.table_name
+        AND i.index_name = 'PRIMARY'
+    )
+"""
+
 _execute_query = None
 _fetch_scalar = None
 _fetch_table_column_lookup = None
@@ -1090,7 +1102,7 @@ def fetch_mysql_shell_version():
 
 def fetch_dashboard_schema_object_counts():
     rows = execute_query(
-        """
+        f"""
         SELECT event_schema AS schema_name, 'event_count' AS metric, COUNT(*) AS object_count
         FROM information_schema.events
         GROUP BY event_schema
@@ -1101,14 +1113,7 @@ def fetch_dashboard_schema_object_counts():
         UNION ALL
         SELECT t.table_schema, 'missing_primary_key_count', COUNT(*)
         FROM information_schema.tables AS t
-        WHERE t.table_type = 'BASE TABLE'
-          AND t.table_schema NOT IN ('mysql', 'information_schema', 'performance_schema', 'sys')
-          AND NOT EXISTS (
-            SELECT 1 FROM information_schema.statistics AS i
-            WHERE i.table_schema = t.table_schema
-              AND i.table_name = t.table_name
-              AND i.index_name = 'PRIMARY'
-          )
+        WHERE {_TABLE_WITHOUT_PRIMARY_KEY}
         GROUP BY t.table_schema
         """,
         use_secondary_engine="OFF",
@@ -1117,6 +1122,32 @@ def fetch_dashboard_schema_object_counts():
     for row in rows:
         counts.setdefault(row["schema_name"], {})[row["metric"]] = int(row["object_count"])
     return counts
+
+
+def fetch_dashboard_inventory_details():
+    reports = []
+    for label, sql in (
+        ("Tables Without a Primary Key", f"""
+            SELECT t.table_schema AS `Database`, t.table_name AS `Table`, t.engine AS `Engine`
+            FROM information_schema.tables AS t
+            WHERE {_TABLE_WITHOUT_PRIMARY_KEY}
+            ORDER BY t.table_schema, t.table_name
+        """),
+        ("Triggers", """
+            SELECT trigger_schema AS `Database`, trigger_name AS `Trigger`, event_object_table AS `Table`,
+                   action_timing AS `Timing`, event_manipulation AS `Event`
+            FROM information_schema.triggers
+            WHERE trigger_schema NOT IN ('mysql', 'information_schema', 'performance_schema', 'sys')
+              AND trigger_schema NOT LIKE 'mysql@_%' ESCAPE '@'
+            ORDER BY trigger_schema, event_object_table, trigger_name
+        """),
+    ):
+        try:
+            report = run_report_query(sql)
+        except MySQLError as error:
+            report = {"error": str(error)}
+        reports.append({"label": label, "report": report})
+    return reports
 
 
 def _dashboard_usage_percent(used, capacity):
@@ -1330,7 +1361,8 @@ def fetch_server_overview(
         installed_components=installed_components if include_security else None,
     )
     if include_server_database and health_monitor["available"]:
-        host_usage = fetch_dashboard_host_usage()
+        host_usage = health_monitor["widgets"] if "health-monitor" in selected_sections else fetch_dashboard_host_usage()
+    inventory_details = fetch_dashboard_inventory_details() if "inventory-details" in selected_sections else []
 
     recent_error_log_rows = []
     recent_error_log_error = ""
@@ -1389,6 +1421,7 @@ def fetch_server_overview(
         "server_usage": server_usage,
         "host_usage": host_usage,
         "schema_object_counts": schema_object_counts,
+        "inventory_details": inventory_details,
         "overview_alert_rows": overview_alert_rows,
         "overview_alert_error": overview_alert_error,
         "installed_components": installed_components,

@@ -1,6 +1,14 @@
 # DBConsole Version History
 
-Version summary from `1.0.2a` to `1.1.21`.
+Version summary from `1.0.2a` to `1.1.22`.
+
+## 1.1.22 Summary
+
+Version `1.1.22` reworks the Admin Dashboard HTML download as an interactive offline report.
+
+- The report includes usage gauges, grouped connection details, warnings and errors from the past hour, and database counts with details for triggers and tables without a primary key.
+- Health Monitor charts, status, configuration, and Performance Schema data are included when the component is detected.
+- Readers can expand or collapse sections, search and sort the database inventory, search Global Variables and Global Status, and filter exported log entries by priority and text.
 
 ## 1.1.21 Summary
 

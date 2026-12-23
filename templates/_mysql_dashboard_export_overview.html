@@ -1,0 +1,231 @@
+{% from "_dashboard_health_widget.html" import health_usage_trend %}
+
+{% macro card(label, value) %}
+<div class="detail-card"><span class="label">{{ label }}</span><span class="value">{{ value|default("—", true) if value is not number else value }}</span></div>
+{% endmacro %}
+
+{% macro detail(label, value) %}
+<div><dt>{{ label }}</dt><dd>{{ value|default("—", true) }}</dd></div>
+{% endmacro %}
+
+{% macro gauge(label, value) %}
+{% if value is defined and value is not none %}
+<meter min="0" max="100" value="{{ value }}" aria-label="{{ label }}">{{ value }}%</meter>
+{% endif %}
+{% endmacro %}
+
+{% set usage = server_overview.server_usage %}
+{% set health = server_overview.health_monitor %}
+<header class="report-header">
+  <h1>{{ app_title }} Admin Dashboard</h1>
+  <p>{{ server_overview.connection_endpoint }} · {{ server_overview.server_hostname }} · {{ server_overview.server_version }}</p>
+  <small>Snapshot {{ generated_at }} · DBConsole {{ app_version }}</small>
+</header>
+
+<nav class="report-nav" aria-label="Report sections">
+  <a href="#server-usage">Server Usage</a>
+  <a href="#connection-details">Connection Details</a>
+  <a href="#recent-alerts">Warnings and Errors</a>
+  <a href="#database-inventory">Database Inventory</a>
+  {% if health.available %}<a href="#health-monitor">Health Monitor</a>{% endif %}
+  <a href="#error-log">Error Log</a>
+  <a href="#global-variables">Global Variables</a>
+  <a href="#global-status">Global Status</a>
+</nav>
+<div class="report-controls" id="report-section-controls" role="group" aria-label="Report sections" hidden>
+  <button type="button" id="expand-report-sections">Expand all</button>
+  <button type="button" id="collapse-report-sections">Collapse all</button>
+</div>
+
+<div class="report-overview">
+  <section class="report-panel" id="server-usage">
+    <h2>Server Usage</h2>
+    <div class="detail-grid">
+      <div class="detail-card">
+        <span class="label">Connections</span>
+        <span class="value">{{ count(usage.connections) }} / {{ count(usage.max_connections) if usage.max_connections else "—" }}</span>
+        {{ gauge("Connection limit used", usage.connections_percent) }}
+        <small>{{ count(usage.threads_running) }} running threads</small>
+      </div>
+      <div class="detail-card">
+        <span class="label">InnoDB Buffer Pool</span>
+        <span class="value">{{ usage.buffer_pool_data }} / {{ usage.buffer_pool_size }}</span>
+        {{ gauge("InnoDB buffer pool used by data", usage.buffer_pool_percent) }}
+        <small>Cached data / configured capacity</small>
+      </div>
+      {% for widget in server_overview.host_usage %}
+      <div class="detail-card">
+        <span class="label">{{ widget.label }}</span>
+        <span class="value">{{ widget.percent }}%</span>
+        {{ gauge(widget.label, widget.percent) }}
+        <small>Health Monitor sample · {{ widget.end }}</small>
+      </div>
+      {% endfor %}
+      {{ card("Uptime", usage.uptime) }}
+      {{ card("Client Statements", count(usage.questions)) }}
+      {{ card("Bytes Received", usage.bytes_received) }}
+      {{ card("Bytes Sent", usage.bytes_sent) }}
+    </div>
+  </section>
+
+  <section class="report-panel" id="connection-details">
+    <h2>Connection Details</h2>
+    <h3>Server</h3>
+    <dl class="connection-list">
+      {{ detail("Endpoint", server_overview.connection_endpoint) }}
+      {{ detail("Hostname", server_overview.server_hostname) }}
+      {{ detail("Installed Version", server_overview.server_version) }}
+      {% if server_overview.server_base_version != server_overview.server_version %}
+      {{ detail("Base Version", server_overview.server_base_version) }}
+      {% endif %}
+      {% if server_overview.heatwave_patch_status %}
+      <div><dt>HeatWave Patch</dt><dd><a href="{{ server_overview.heatwave_release_notes_url }}">{{ server_overview.heatwave_patch_status }}</a></dd></div>
+      {% endif %}
+      {{ detail("MySQL Shell", server_overview.mysql_shell_version) }}
+    </dl>
+    <h3>Session</h3>
+    <dl class="connection-list">
+      {{ detail("Profile", current_profile_name) }}
+      {{ detail("App User", current_user) }}
+      {{ detail("Database User", server_overview.current_user) }}
+      {{ detail("Default Database", server_overview.default_database) }}
+      {{ detail("Object Storage", setup_status.summary) }}
+    </dl>
+    <details>
+      <summary>Session and Server Settings</summary>
+      <dl class="connection-list">
+        {{ detail("Global Time Zone", server_overview.global_time_zone) }}
+        {{ detail("Session Time Zone", server_overview.session_time_zone) }}
+        {{ detail("System Time Zone", server_overview.system_time_zone) }}
+        {{ detail("Time Zone Tables", server_overview.time_zone_tables_label) }}
+        {{ detail("Server Charset", server_overview.server_charset) }}
+        {{ detail("Server Collation", server_overview.server_collation) }}
+        {{ detail("Global SQL Mode", server_overview.global_sql_mode) }}
+        {{ detail("Session SQL Mode", server_overview.session_sql_mode) }}
+      </dl>
+      {% if server_overview.time_zone_tables_error %}<p class="error">{{ server_overview.time_zone_tables_error }}</p>{% endif %}
+    </details>
+  </section>
+</div>
+
+<section class="report-panel" id="recent-alerts">
+  <h2>Warnings and Errors</h2>
+  <p>Up to 8 messages from the hour before this snapshot.</p>
+  {% if server_overview.overview_alert_error %}
+  <p class="error">{{ server_overview.overview_alert_error }}</p>
+  {% elif server_overview.overview_alert_rows %}
+  <div class="report-table-wrap">
+    <table class="alerts-table">
+      <thead><tr><th scope="col">Logged</th><th scope="col">Priority</th><th scope="col">Subsystem</th><th scope="col">Code</th><th scope="col">Message</th></tr></thead>
+      <tbody>
+        {% for row in server_overview.overview_alert_rows %}
+        <tr><td>{{ row.logged }}</td><td><strong class="alert-{{ row.priority|lower }}">{{ row.priority }}</strong></td><td>{{ row.subsystem }}</td><td>{{ row.error_code }}</td><td>{{ row.message }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="empty">No warnings or errors were returned for the past hour.</p>
+  {% endif %}
+</section>
+
+<section class="report-panel" id="database-inventory">
+  <h2>Database Inventory</h2>
+  <p>Visible user schemas · estimated sizes include table data and indexes.</p>
+  <div class="detail-grid">
+    {{ card("Databases", count(database_inventory|length)) }}
+    {{ card("Estimated Size", server_overview.total_size_label) }}
+    {{ card("Base Tables", count(database_inventory|sum(attribute="base_table_count"))) }}
+    {{ card("Without Primary Key", count(database_totals.missing_primary_key_count)) }}
+    <div class="detail-card">
+      <span class="label">Events</span><span class="value">{{ count(database_totals.event_count) }}</span>
+      {% if usage.event_scheduler %}<small>Scheduler {{ usage.event_scheduler|lower }}</small>{% endif %}
+    </div>
+    {{ card("Triggers", count(database_totals.trigger_count)) }}
+  </div>
+  {% set sized_inventory = database_inventory|sort(attribute="total_bytes", reverse=true) %}
+  {% set largest_size = sized_inventory[0].total_bytes if sized_inventory else 0 %}
+  {% if sized_inventory %}
+  <div class="report-controls" id="inventory-controls" hidden>
+    <label for="inventory-search">Find a database</label>
+    <input type="search" id="inventory-search" aria-controls="inventory-rows">
+    <label for="inventory-sort">Sort by</label>
+    <select id="inventory-sort" aria-controls="inventory-rows">
+      <option value="size" selected>Largest size</option>
+      <option value="name">Database name (A–Z)</option>
+      <option value="tables">Most tables</option>
+      <option value="missingPrimaryKeys">Most tables without a primary key</option>
+      <option value="events">Most events</option>
+      <option value="triggers">Most triggers</option>
+    </select>
+    <span id="inventory-result-count" role="status"></span>
+  </div>
+  {% endif %}
+  <div class="report-table-wrap">
+    <table class="inventory-table">
+      <thead><tr><th scope="col">Database</th><th scope="col">Estimated Size</th><th scope="col">Tables</th><th scope="col">InnoDB</th><th scope="col">No PK</th><th scope="col">Views</th><th scope="col">Procedures</th><th scope="col">Functions</th><th scope="col">Events</th><th scope="col">Triggers</th></tr></thead>
+      <tbody id="inventory-rows">
+        {% for row in sized_inventory %}
+        <tr data-name="{{ row.database_name }}" data-size="{{ row.total_bytes }}" data-tables="{{ row.base_table_count }}"
+            data-missing-primary-keys="{{ '' if row.missing_primary_key_count is none else row.missing_primary_key_count }}"
+            data-events="{{ '' if row.event_count is none else row.event_count }}" data-triggers="{{ '' if row.trigger_count is none else row.trigger_count }}">
+          <th scope="row">{{ row.database_name }}</th>
+          <td>{{ row.db_size_label }}{% if largest_size %}<meter class="size-meter" min="0" max="{{ largest_size }}" value="{{ row.total_bytes }}" aria-label="{{ row.database_name }} size relative to the largest database"></meter>{% endif %}</td>
+          <td>{{ count(row.base_table_count) }}</td><td>{{ count(row.innodb_table_count) }}</td>
+          <td{% if row.missing_primary_key_count %} class="error"{% endif %}>{{ count(row.missing_primary_key_count) }}</td>
+          <td>{{ count(row.view_count) }}</td><td>{{ count(row.stored_procedure_count) }}</td><td>{{ count(row.function_count) }}</td>
+          <td>{{ count(row.event_count) }}</td><td>{{ count(row.trigger_count) }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="10" class="empty">No user-schema metadata is visible on this connection.</td></tr>
+        {% endfor %}
+        {% if sized_inventory %}
+        <tr id="inventory-no-matches" hidden><td colspan="10" class="empty">No databases match your search.</td></tr>
+        {% endif %}
+      </tbody>
+    </table>
+  </div>
+  {% if database_totals.event_count is none %}<p class="empty">Event, trigger, and primary-key counts are unavailable on this connection.</p>{% endif %}
+  <a href="#db-inventory-details">Table and object details</a>
+</section>
+
+{% if health.available %}
+<section class="report-panel" id="health-monitor">
+  <h2>Health Monitor</h2>
+  {% if health.widgets %}
+  <div class="detail-grid health-chart-grid">
+    {% for widget in health.widgets %}
+    <div class="detail-card">
+      <span class="label">{{ widget.label }}</span><span class="value">{{ widget.percent }}%</span>
+      {{ gauge(widget.label, widget.percent) }}
+      <small>Latest sample · {{ widget.end }}</small>
+      {{ health_usage_trend(widget) }}
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="empty">No usable filesystem or memory samples are available.</p>
+  {% endif %}
+  {% for error in health.errors %}<p class="error">{{ error }}</p>{% endfor %}
+  <details class="collapsible-section">
+    <summary><span>Status and Configuration</span></summary>
+    <div class="collapsible-content">
+      <h3>Collector Status</h3>
+      {{ report_table({"columns": ["name", "value"], "rows": health.status}, "No Health Monitor status variables are visible.") }}
+      <h3>Configuration</h3>
+      {{ report_table({"columns": ["name", "value"], "rows": health.configuration}, "No Health Monitor configuration variables are visible.") }}
+    </div>
+  </details>
+  {% if health.reports %}
+  <details class="collapsible-section">
+    <summary><span>Performance Schema</span></summary>
+    <div class="collapsible-content">
+      {% for item in health.reports %}
+      <h3>{{ item.label }}</h3>
+      {{ report_table(item.report, "No samples returned.") }}
+      {% endfor %}
+    </div>
+  </details>
+  {% endif %}
+</section>
+{% endif %}

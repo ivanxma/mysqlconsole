@@ -1,0 +1,15 @@
+{% macro health_usage_trend(widget) %}
+{% if widget.points %}
+<svg class="chart-svg" viewBox="0 0 360 142" role="img" aria-label="{{ widget.label }} trend, {{ widget.start }} to {{ widget.end }}, on a 0 to 100 percent scale">
+  <line class="chart-gridline" x1="36" x2="348" y1="18" y2="18"></line>
+  <line class="chart-gridline" x1="36" x2="348" y1="68" y2="68"></line>
+  <line class="chart-axis-line" x1="36" x2="348" y1="118" y2="118"></line>
+  <text class="chart-axis-label" x="2" y="22">100%</text>
+  <text class="chart-axis-label" x="9" y="72">50%</text>
+  <text class="chart-axis-label" x="16" y="122">0%</text>
+  <polyline class="chart-line health-usage-line" points="{{ widget.points }}"></polyline>
+  <text class="chart-axis-label" x="36" y="136">{{ widget.start }}</text>
+  <text class="chart-axis-label" x="348" y="136" text-anchor="end">{{ widget.end }}</text>
+</svg>
+{% endif %}
+{% endmacro %}

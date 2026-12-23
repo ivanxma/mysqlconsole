@@ -2,7 +2,7 @@
 
 DBConsole is a Flask web console for MySQL administration, SQL workspaces, monitoring, MySQL Shell dump/load operations, HeatWave workflows, and OCI Object Storage integration.
 
-Current version: `1.1.21`
+Current version: `1.1.22`
 
 ## Admin Dashboard
 
@@ -11,6 +11,8 @@ Current version: `1.1.21`
 - **Database Inventory** orders visible user schemas by estimated data and index size, with counts for tables, tables without a primary key, views, procedures, functions, events, and triggers. It also shows the event scheduler state.
 - **Warnings and Errors** shows up to eight entries from the past hour. Open Filtered Logs to see more entries with the same time and severity filters.
 - **Health Monitor** appears on connections that expose the component. It shows disk and memory gauges and trends, available Performance Schema reports, and read-only configuration.
+
+**Download Dashboard HTML** saves an offline snapshot of the overview, recent warnings and errors, database inventory, and Health Monitor data when available. Open the file in a browser to expand sections, search Global Variables and Global Status, sort or search databases, and filter the exported error log.
 
 ## Deployment options
 

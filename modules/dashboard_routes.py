@@ -72,11 +72,13 @@ def register_dashboard_routes(app, deps):
             selected_error_log_period,
             selected_error_log_code,
             selected_error_log_message_like,
-            sections={"server-database", "logs", "security", "heatwave", "replication"},
+            sections={
+                "server-database", "inventory-details", "logs",
+                "security", "heatwave", "replication", "health-monitor",
+            },
             recent_error_log_limit=DASHBOARD_EXPORT_ERROR_LOG_LIMIT,
         )
         generated_at = datetime.now(timezone.utc)
-        profile = deps["get_session_profile"]()
         global_variables = []
         global_variables_error = ""
         global_status = []
@@ -102,7 +104,6 @@ def register_dashboard_routes(app, deps):
             app_version=deps["get_local_app_version"](),
             current_user=deps["get_session_username"](),
             current_profile_name=session.get("profile_name", ""),
-            connection_summary=f"{profile['host'] or '-'}:{profile['port']}" if profile else "-",
             setup_status=deps["fetch_setup_status"](),
             global_variables=global_variables,
             global_variables_error=global_variables_error,

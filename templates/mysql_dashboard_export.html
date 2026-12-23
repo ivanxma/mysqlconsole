@@ -1,7 +1,29 @@
+{% macro count(value) -%}
+{{ "{:,}".format(value|int) if value is defined and value is not none else "—" }}
+{%- endmacro %}
+{% macro report_table(report, empty_message) %}
+{% if report.error %}
+<p class="error">{{ report.error }}</p>
+{% elif not report.rows %}
+<p class="empty">{{ empty_message }}</p>
+{% else %}
+<div class="report-table-wrap">
+  <table>
+    <thead><tr>{% for column in report.columns %}<th scope="col">{{ column }}</th>{% endfor %}</tr></thead>
+    <tbody>
+      {% for row in report.rows %}
+      <tr>{% for column in report.columns %}<td>{{ row[column] if row[column] is not none and row[column] != "" else "—" }}</td>{% endfor %}</tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+{% endmacro %}
 <!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{ app_title }} Admin Dashboard Export</title>
   <style nonce="{{ csp_nonce }}">
     :root {
@@ -10,10 +32,10 @@
       font-family: Arial, Helvetica, sans-serif;
     }
     body {
-      margin: 0;
-      padding: 28px;
+      max-width: 1440px;
+      margin: 0 auto;
+      padding: clamp(12px, 3vw, 28px);
       background: #fffaf4;
-      overflow-x: auto;
     }
     h1, h2, h3, h4 {
       margin: 0 0 10px;
@@ -35,17 +57,81 @@
       margin-top: 14px;
       font-size: 14px;
     }
-    .meta-grid, .detail-grid {
+    .detail-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
       gap: 10px;
       margin: 14px 0;
     }
-    .meta-card, .detail-card {
+    .detail-card {
       border: 1px solid #d9cbbb;
       background: #ffffff;
       padding: 10px 12px;
     }
+    .report-header {
+      padding: 22px;
+      background: #f1e6d8;
+      border: 1px solid #d9cbbb;
+      border-radius: 14px;
+    }
+    .report-header p, .report-panel p { margin: 6px 0; }
+    .report-header p { overflow-wrap: anywhere; }
+    .report-nav {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px 20px;
+      margin: 16px 0;
+    }
+    a { color: #713116; text-underline-offset: .16em; }
+    .report-overview {
+      display: grid;
+      grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+      gap: 14px;
+      align-items: start;
+    }
+    .report-panel {
+      min-width: 0;
+      margin-bottom: 14px;
+      padding: 16px;
+      border: 1px solid #d9cbbb;
+      border-radius: 12px;
+      background: #fffdfa;
+    }
+    .report-panel > h2 { margin-top: 0; }
+    .report-panel small { display: block; margin-top: 4px; color: #6c6258; }
+    .connection-list { margin: 0 0 12px; }
+    .connection-list > div {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr);
+      gap: 8px;
+      padding: 5px 0;
+      border-bottom: 1px solid #efe7dc;
+      font-size: 14px;
+    }
+    .connection-list dt { color: #6c6258; }
+    .connection-list dd { margin: 0; overflow-wrap: anywhere; }
+    .report-panel summary { cursor: pointer; }
+    .report-panel meter {
+      display: block;
+      width: 100%;
+      margin-top: 4px;
+    }
+    .report-panel .size-meter { width: 6rem; }
+    .report-table-wrap { overflow-x: auto; }
+    .report-table-wrap table { margin-bottom: 10px; }
+    .alerts-table, .inventory-table { width: 100%; }
+    .alerts-table td:not(:last-child), .inventory-table th, .inventory-table td { white-space: nowrap; }
+    .alerts-table td:last-child { min-width: 14rem; overflow-wrap: anywhere; }
+    .inventory-table :is(th, td):nth-child(n+3) { text-align: right; }
+    .inventory-table tbody th { text-transform: none; }
+    .alert-warning { color: #764a09; }
+    .alert-error { color: #932e21; }
+    .health-chart-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); }
+    .chart-svg { display: block; width: 100%; margin-top: 8px; }
+    .chart-gridline { stroke: #d9cbbb; stroke-dasharray: 4 4; }
+    .chart-axis-line { stroke: #9b8874; }
+    .chart-axis-label { fill: #6c6258; font-size: 12px; }
+    .chart-line { fill: none; stroke: #a93a1a; stroke-width: 3; stroke-linejoin: round; }
     .label {
       display: block;
       color: #6c6258;
@@ -130,71 +216,55 @@
       padding: 0 14px 8px;
       overflow-x: auto;
     }
-    .report-filter {
+    [hidden] { display: none !important; }
+    .report-controls {
       display: flex;
       align-items: center;
       flex-wrap: wrap;
       gap: 8px 12px;
       margin: 14px 0;
     }
-    .report-filter select {
-      min-width: 220px;
+    .report-controls :is(button, input, select) {
+      max-width: 100%;
       padding: 6px 8px;
+      font: inherit;
+      border: 1px solid #9b8874;
+      border-radius: 5px;
+      color: #211d18;
+      background: #fff;
+    }
+    .report-controls button { cursor: pointer; }
+    .report-controls :is(button, input, select):focus-visible {
+      outline: 2px solid #a93a1a;
+      outline-offset: 2px;
+    }
+    .report-controls [role="status"] { color: #6c6258; font-size: 13px; }
+    @media (max-width: 760px) {
+      .report-overview { grid-template-columns: minmax(0, 1fr); }
+      .collapsible-section > summary { grid-template-columns: auto 1fr; }
+      .collapsible-section > summary small { grid-column: 2; }
     }
   </style>
 </head>
 <body>
-  <h1>{{ server_overview.connection_endpoint }} / {{ server_overview.server_hostname }} / {{ server_overview.server_version }}</h1>
-  <p>{{ app_title }} Admin Dashboard Export</p>
-  <div class="meta-grid">
-    <div class="meta-card"><span class="label">Generated</span><span class="value">{{ generated_at }}</span></div>
-    <div class="meta-card"><span class="label">App Version</span><span class="value">{{ app_version }}</span></div>
-    <div class="meta-card"><span class="label">App User</span><span class="value">{{ current_user or "-" }}</span></div>
-    <div class="meta-card"><span class="label">Profile</span><span class="value">{{ current_profile_name or "-" }}</span></div>
-    <div class="meta-card"><span class="label">Endpoint</span><span class="value">{{ server_overview.connection_endpoint }}</span></div>
-    <div class="meta-card"><span class="label">@@hostname</span><span class="value">{{ server_overview.server_hostname }}</span></div>
-    <div class="meta-card"><span class="label">Server Version</span><span class="value">{{ server_overview.server_version }}</span></div>
-  </div>
+  {% include "_mysql_dashboard_export_overview.html" %}
 
-  <h2>Connection Details</h2>
-  <div class="detail-grid">
-    <div class="detail-card"><span class="label">Installed Version</span><span class="value">{{ server_overview.server_version }}</span></div>
-    {% if server_overview.server_base_version != server_overview.server_version %}
-    <div class="detail-card"><span class="label">Base Version</span><span class="value">{{ server_overview.server_base_version }}</span></div>
-    {% endif %}
-    {% if server_overview.heatwave_patch_status %}
-    <div class="detail-card"><span class="label">HeatWave Patch</span><span class="value"><a href="{{ server_overview.heatwave_release_notes_url }}">{{ server_overview.heatwave_patch_status }}</a></span></div>
-    {% endif %}
-    <div class="detail-card"><span class="label">MySQL Shell</span><span class="value">{{ server_overview.mysql_shell_version }}</span></div>
-    <div class="detail-card"><span class="label">Current User</span><span class="value">{{ server_overview.current_user }}</span></div>
-    <div class="detail-card"><span class="label">Default DB</span><span class="value">{{ server_overview.default_database }}</span></div>
-    <div class="detail-card"><span class="label">Object Storage</span><span class="value">{{ setup_status.summary }}</span></div>
-    <div class="detail-card"><span class="label">Global Time Zone</span><span class="value">{{ server_overview.global_time_zone }}</span></div>
-    <div class="detail-card"><span class="label">Session Time Zone</span><span class="value">{{ server_overview.session_time_zone }}</span></div>
-    <div class="detail-card"><span class="label">System Time Zone</span><span class="value">{{ server_overview.system_time_zone }}</span></div>
-    <div class="detail-card"><span class="label">Time Zone Tables</span><span class="value">{{ server_overview.time_zone_tables_label }}</span></div>
-    <div class="detail-card"><span class="label">Server Charset</span><span class="value">{{ server_overview.server_charset }}</span></div>
-    <div class="detail-card"><span class="label">Server Collation</span><span class="value">{{ server_overview.server_collation }}</span></div>
-    <div class="detail-card"><span class="label">Connections</span><span class="value">{{ server_overview.current_connection_count }} / {{ server_overview.max_connections }}</span></div>
-  </div>
-  <h3>SQL Modes</h3>
-  <table>
-    <thead><tr><th>Scope</th><th>Mode</th></tr></thead>
-    <tbody>
-      <tr><td>Global</td><td>{{ server_overview.global_sql_mode }}</td></tr>
-      <tr><td>Session</td><td>{{ server_overview.session_sql_mode }}</td></tr>
-    </tbody>
-  </table>
-
-  <details class="collapsible-section" data-report-section="global-variables">
+  <details class="collapsible-section" data-report-section="global-variables" id="global-variables" data-global-report>
     <summary><span>Global Variables</span><small>Collapsed by default · {{ global_variables|length }} row(s)</small></summary>
     <div class="collapsible-content">
       {% if global_variables_error %}<p class="error">{{ global_variables_error }}</p>{% endif %}
-      <table>
+      {% if global_variables %}
+      <div class="report-controls" data-global-controls hidden>
+        <label for="global-variables-search">Search global variables</label>
+        <input type="search" id="global-variables-search" aria-controls="global-variables-table">
+        <span role="status"></span>
+      </div>
+      {% endif %}
+      <table id="global-variables-table">
         <thead><tr><th>Name</th><th>Value</th></tr></thead>
         <tbody>
           {% for row in global_variables %}
-          <tr><td>{{ row.name }}</td><td>{{ row.value }}</td></tr>
+          <tr data-global-row><td>{{ row.name }}</td><td>{{ row.value }}</td></tr>
           {% else %}
           <tr><td colspan="2" class="empty">No GLOBAL variables were returned.</td></tr>
           {% endfor %}
@@ -203,15 +273,22 @@
     </div>
   </details>
 
-  <details class="collapsible-section" data-report-section="global-status">
+  <details class="collapsible-section" data-report-section="global-status" id="global-status" data-global-report>
     <summary><span>Global Status</span><small>Collapsed by default · {{ global_status|length }} row(s)</small></summary>
     <div class="collapsible-content">
       {% if global_status_error %}<p class="error">{{ global_status_error }}</p>{% endif %}
-      <table>
+      {% if global_status %}
+      <div class="report-controls" data-global-controls hidden>
+        <label for="global-status-search">Search global status</label>
+        <input type="search" id="global-status-search" aria-controls="global-status-table">
+        <span role="status"></span>
+      </div>
+      {% endif %}
+      <table id="global-status-table">
         <thead><tr><th>Name</th><th>Value</th></tr></thead>
         <tbody>
           {% for row in global_status %}
-          <tr><td>{{ row.name }}</td><td>{{ row.value }}</td></tr>
+          <tr data-global-row><td>{{ row.name }}</td><td>{{ row.value }}</td></tr>
           {% else %}
           <tr><td colspan="2" class="empty">No GLOBAL status rows were returned.</td></tr>
           {% endfor %}
@@ -219,16 +296,6 @@
       </table>
     </div>
   </details>
-
-  <h2>Inventory Summary</h2>
-  <div class="detail-grid">
-    <div class="detail-card"><span class="label">User Databases</span><span class="value">{{ server_overview.database_count }}</span></div>
-    <div class="detail-card"><span class="label">Total DB Size</span><span class="value">{{ server_overview.total_size_label }}</span></div>
-    <div class="detail-card"><span class="label">Base Tables</span><span class="value">{{ server_overview.table_count }}</span></div>
-    <div class="detail-card"><span class="label">InnoDB Tables</span><span class="value">{{ server_overview.innodb_table_count }}</span></div>
-    <div class="detail-card"><span class="label">Views</span><span class="value">{{ server_overview.view_count }}</span></div>
-    <div class="detail-card"><span class="label">Stored Procedures / Functions</span><span class="value">{{ server_overview.routine_count }}</span></div>
-  </div>
 
   <h2>Security Summary</h2>
   <div class="detail-grid">
@@ -241,6 +308,7 @@
   </div>
 
   <h3>Security Features</h3>
+  <div class="report-table-wrap">
   <table>
     <thead><tr><th>Type</th><th>Name</th><th>Status</th><th>Enabled</th><th>Details</th></tr></thead>
     <tbody>
@@ -251,6 +319,7 @@
       {% endfor %}
     </tbody>
   </table>
+  </div>
 
   <details class="collapsible-section" data-report-section="installed-components">
     <summary><span>Installed Components</span><small>Collapsed by default · {{ server_overview.installed_component_count }} component(s)</small></summary>
@@ -369,16 +438,19 @@
     </div>
   </details>
 
-  <details class="collapsible-section" data-report-section="error-log">
+  <details class="collapsible-section" data-report-section="error-log" id="error-log">
     <summary><span>Error Log</span><small>Up to {{ error_log_row_limit }} most recent row(s)</small></summary>
     <div class="collapsible-content">
-      <div class="report-filter">
-        <label for="error-log-priority-filter"><strong>Priority rows</strong></label>
+      <div class="report-controls" id="error-log-controls" hidden>
+        <label for="error-log-priority-filter"><strong>Priority</strong></label>
         <select id="error-log-priority-filter">
           <option value="exclude-note-system" selected>Exclude Note and System</option>
+          <option value="error-warning">Errors and warnings</option>
           <option value="all">ALL</option>
         </select>
-        <span id="error-log-visible-count"></span>
+        <label for="error-log-search">Search exported logs</label>
+        <input type="search" id="error-log-search" aria-controls="error-log-table">
+        <span id="error-log-visible-count" role="status"></span>
       </div>
       <div class="detail-grid">
         <div class="detail-card"><span class="label">Period</span><span class="value">{{ server_overview.selected_error_log_period.label }}</span></div>
@@ -496,6 +568,7 @@
 
   <h2>HeatWave Status</h2>
   {% if heatwave_summary.error %}<p class="error">{{ heatwave_summary.error }}</p>{% endif %}
+  <div class="report-table-wrap">
   <table>
     <thead><tr><th>Name</th><th>Value</th></tr></thead>
     <tbody>
@@ -506,18 +579,24 @@
       {% endfor %}
     </tbody>
   </table>
+  </div>
 
-  <details class="collapsible-section" data-report-section="db-inventory-details">
-    <summary><span>DB Inventory Details</span><small>Collapsed by default · Databases, tables, views, routines, and events</small></summary>
+  <details class="collapsible-section" data-report-section="db-inventory-details" id="db-inventory-details">
+    <summary><span>DB Inventory Details</span><small>Table, routine, event, and trigger metadata</small></summary>
     <div class="collapsible-content">
-  <h3>Database Inventory</h3>
+  {% for item in server_overview.inventory_details %}
+  <h3>{{ item.label }}</h3>
+  {{ report_table(item.report, "No matching objects were returned.") }}
+  {% endfor %}
+
+  <h3>HeatWave Table Load</h3>
   <table>
-    <thead><tr><th>Database</th><th>DB Size</th><th>Base Tables</th><th>InnoDB</th><th>Views</th><th>Stored Procedures / Functions</th><th>HeatWave Tables</th><th>Loaded 100%</th><th>Partial</th><th>None</th></tr></thead>
+    <thead><tr><th>Database</th><th>HeatWave Tables</th><th>Loaded 100%</th><th>Partial</th><th>None</th></tr></thead>
     <tbody>
       {% for row in database_inventory %}
-      <tr><td>{{ row.database_name }}</td><td>{{ row.db_size_label }}</td><td>{{ row.base_table_count }}</td><td>{{ row.innodb_table_count }}</td><td>{{ row.view_count }}</td><td>{{ row.routine_count }}</td><td>{{ row.heatwave_table_count }}</td><td>{{ row.heatwave_loaded_count }}</td><td>{{ row.heatwave_partial_count }}</td><td>{{ row.heatwave_not_loaded_count }}</td></tr>
+      <tr><td>{{ row.database_name }}</td><td>{{ row.heatwave_table_count }}</td><td>{{ row.heatwave_loaded_count }}</td><td>{{ row.heatwave_partial_count }}</td><td>{{ row.heatwave_not_loaded_count }}</td></tr>
       {% else %}
-      <tr><td colspan="10" class="empty">No database metadata available.</td></tr>
+      <tr><td colspan="5" class="empty">No database metadata available.</td></tr>
       {% endfor %}
     </tbody>
   </table>
@@ -574,21 +653,92 @@
   </details>
   <script nonce="{{ csp_nonce }}">
     (() => {
-      const filter = document.getElementById("error-log-priority-filter");
-      const rows = Array.from(document.querySelectorAll("[data-error-log-row]"));
-      const count = document.getElementById("error-log-visible-count");
-      if (!filter || !count) return;
-      const refresh = () => {
-        let visible = 0;
-        rows.forEach((row) => {
-          const excluded = filter.value === "exclude-note-system" && ["note", "system"].includes(row.dataset.priority);
-          row.hidden = excluded;
-          if (!excluded) visible += 1;
+      const sections = Array.from(document.querySelectorAll("details"));
+      const sectionControls = document.getElementById("report-section-controls");
+      const setSectionsOpen = (open) => sections.forEach((section) => { section.open = open; });
+      document.getElementById("expand-report-sections").addEventListener("click", () => setSectionsOpen(true));
+      document.getElementById("collapse-report-sections").addEventListener("click", () => setSectionsOpen(false));
+      sectionControls.hidden = false;
+
+      document.querySelectorAll('a[href^="#"]').forEach((link) => {
+        link.addEventListener("click", () => {
+          const target = document.getElementById(link.getAttribute("href").slice(1));
+          if (target?.tagName === "DETAILS") target.open = true;
         });
-        count.textContent = `${visible} of ${rows.length} row(s) shown`;
+      });
+
+      const filterRows = (rows, matches, count, noun) => {
+        let visible = 0;
+        for (const row of rows) {
+          row.hidden = !matches(row);
+          if (!row.hidden) visible += 1;
+        }
+        count.textContent = visible + " of " + rows.length + " " + noun + " shown";
+        return visible;
       };
-      filter.addEventListener("change", refresh);
-      refresh();
+
+      const inventoryControls = document.getElementById("inventory-controls");
+      if (inventoryControls) {
+        const search = document.getElementById("inventory-search");
+        const order = document.getElementById("inventory-sort");
+        const body = document.getElementById("inventory-rows");
+        const count = document.getElementById("inventory-result-count");
+        const empty = document.getElementById("inventory-no-matches");
+        const rows = Array.from(body.querySelectorAll("[data-name]"));
+
+        const showMatches = () => {
+          const query = search.value.trim().toLowerCase();
+          const visible = filterRows(rows, (row) => row.dataset.name.toLowerCase().includes(query), count, "databases");
+          empty.hidden = visible > 0;
+        };
+        const sortRows = () => {
+          const key = order.value;
+          rows.sort((left, right) => {
+            const byName = left.dataset.name.localeCompare(right.dataset.name);
+            if (key === "name") return byName;
+            return Number(right.dataset[key] || -1) - Number(left.dataset[key] || -1) || byName;
+          });
+          rows.forEach((row) => body.insertBefore(row, empty));
+        };
+        search.addEventListener("input", showMatches);
+        order.addEventListener("change", sortRows);
+        inventoryControls.hidden = false;
+        showMatches();
+      }
+
+      const errorLogControls = document.getElementById("error-log-controls");
+      const priority = document.getElementById("error-log-priority-filter");
+      const logSearch = document.getElementById("error-log-search");
+      const logCount = document.getElementById("error-log-visible-count");
+      const logRows = Array.from(document.querySelectorAll("[data-error-log-row]"));
+      const showLogMatches = () => {
+        const query = logSearch.value.trim().toLowerCase();
+        filterRows(logRows, (row) => {
+          const level = row.dataset.priority;
+          if (priority.value === "exclude-note-system" && ["note", "system"].includes(level)) return false;
+          if (priority.value === "error-warning" && !["warning", "error"].includes(level)) return false;
+          return row.textContent.toLowerCase().includes(query);
+        }, logCount, "log entries");
+      };
+      priority.addEventListener("change", showLogMatches);
+      logSearch.addEventListener("input", showLogMatches);
+      errorLogControls.hidden = false;
+      showLogMatches();
+
+      document.querySelectorAll("[data-global-report]").forEach((section) => {
+        const controls = section.querySelector("[data-global-controls]");
+        if (!controls) return;
+        const search = controls.querySelector("input");
+        const count = controls.querySelector('[role="status"]');
+        const rows = Array.from(section.querySelectorAll("[data-global-row]"));
+        const showMatches = () => {
+          const query = search.value.trim().toLowerCase();
+          filterRows(rows, (row) => Array.from(row.cells).some((cell) => cell.textContent.toLowerCase().includes(query)), count, "rows");
+        };
+        search.addEventListener("input", showMatches);
+        controls.hidden = false;
+        showMatches();
+      });
     })();
   </script>
 </body>
