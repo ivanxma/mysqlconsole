@@ -49,9 +49,16 @@ def build_mysql_dashboard_context(
         for row in heatwave_summary.get("database_rows", [])
     }
     merged_inventory = []
+    schema_object_counts = overview.get("schema_object_counts")
+    extra_metrics = ("event_count", "trigger_count", "missing_primary_key_count")
     for row in inventory:
         heatwave_row = heatwave_by_database.get(row["database_name"].lower(), {})
         merged_row = dict(row)
+        for metric in extra_metrics:
+            merged_row[metric] = (
+                schema_object_counts.get(row["database_name"], {}).get(metric, 0)
+                if schema_object_counts is not None else None
+            )
         merged_row["configured_heatwave_table_count"] = heatwave_row.get("configured_table_count", 0)
         merged_row["tracked_heatwave_table_count"] = heatwave_row.get("tracked_table_count", 0)
         merged_row["heatwave_table_count"] = heatwave_row.get("heatwave_table_count", 0)
@@ -74,6 +81,10 @@ def build_mysql_dashboard_context(
         "database_inventory": merged_inventory,
         "non_system_databases": merged_inventory,
         "heatwave_summary": heatwave_summary,
+        "database_totals": {
+            metric: sum(row[metric] for row in merged_inventory) if schema_object_counts is not None else None
+            for metric in extra_metrics
+        },
     }
 
 

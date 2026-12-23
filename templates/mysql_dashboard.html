@@ -36,8 +36,8 @@
 {% block content %}
 <section class="page-header">
   <p class="eyebrow">MySQL</p>
-  <h2>{{ server_overview.connection_endpoint }} / {{ server_overview.server_hostname }} / {{ server_overview.server_version }}</h2>
-  <p>Admin Dashboard for the connected server, user-schema inventory, storage footprint, security status, and HeatWave-related status indicators.</p>
+  <h2>Admin Dashboard</h2>
+  <p class="helper-text">{{ server_overview.connection_endpoint }} · {{ server_overview.server_hostname }} · {{ server_overview.server_version }}</p>
   <form method="get" action="{{ url_for('mysql_dashboard_download_page') }}" class="panel-actions">
     <input type="hidden" name="dashboard_tab" value="{{ dashboard_tab }}">
     <input type="hidden" name="error_period" value="{{ server_overview.selected_error_log_period.value }}">
@@ -59,54 +59,14 @@
   <a class="tab-link {% if dashboard_tab == 'logs' %}active{% endif %}" role="tab" aria-selected="{{ 'true' if dashboard_tab == 'logs' else 'false' }}" href="{{ url_for('mysql_dashboard_page', dashboard_tab='logs') }}">Logs</a>
   <a class="tab-link {% if dashboard_tab == 'security' %}active{% endif %}" role="tab" aria-selected="{{ 'true' if dashboard_tab == 'security' else 'false' }}" href="{{ url_for('mysql_dashboard_page', dashboard_tab='security') }}">Security</a>
   <a class="tab-link {% if dashboard_tab == 'heatwave' %}active{% endif %}" role="tab" aria-selected="{{ 'true' if dashboard_tab == 'heatwave' else 'false' }}" href="{{ url_for('mysql_dashboard_page', dashboard_tab='heatwave') }}">HeatWave</a>
+  {% if server_overview.health_monitor.available %}
+  <a class="tab-link {% if dashboard_tab == 'health-monitor' %}active{% endif %}" role="tab" aria-selected="{{ 'true' if dashboard_tab == 'health-monitor' else 'false' }}" href="{{ url_for('mysql_dashboard_page', dashboard_tab='health-monitor') }}">Health Monitor</a>
+  {% endif %}
   <a class="tab-link {% if dashboard_tab == 'replication' %}active{% endif %}" role="tab" aria-selected="{{ 'true' if dashboard_tab == 'replication' else 'false' }}" href="{{ url_for('mysql_dashboard_page', dashboard_tab='replication') }}">Replication</a>
 </nav>
 
 {% if dashboard_tab == 'server-database' %}
-<section class="info-grid">
-  <article class="info-card metric-card">
-    <span class="metric-label">Endpoint</span>
-    <strong class="metric-value metric-value-compact">{{ server_overview.connection_endpoint }}</strong>
-  </article>
-  <article class="info-card metric-card">
-    <span class="metric-label">User Databases</span>
-    <strong class="metric-value">{{ server_overview.database_count }}</strong>
-  </article>
-  <article class="info-card metric-card">
-    <span class="metric-label">Total DB Size</span>
-    <strong class="metric-value">{{ server_overview.total_size_label }}</strong>
-  </article>
-  <article
-    class="info-card metric-card metric-card-clickable"
-    role="button"
-    tabindex="0"
-    aria-haspopup="dialog"
-    data-open-dialog="dashboard-innodb-dialog"
-  >
-    <span class="metric-label">InnoDB Tables</span>
-    <strong class="metric-value">{{ server_overview.innodb_table_count }}</strong>
-  </article>
-  <article
-    class="info-card metric-card metric-card-clickable"
-    role="button"
-    tabindex="0"
-    aria-haspopup="dialog"
-    data-open-dialog="dashboard-view-dialog"
-  >
-    <span class="metric-label">Views</span>
-    <strong class="metric-value">{{ server_overview.view_count }}</strong>
-  </article>
-  <article
-    class="info-card metric-card metric-card-clickable"
-    role="button"
-    tabindex="0"
-    aria-haspopup="dialog"
-    data-open-dialog="dashboard-routine-dialog"
-  >
-    <span class="metric-label">Stored Procedures / Functions</span>
-    <strong class="metric-value">{{ server_overview.routine_count }}</strong>
-  </article>
-</section>
+{% include "_mysql_dashboard_overview.html" %}
 
 <dialog class="management-dialog management-dialog-wide" id="dashboard-innodb-dialog">
   <div class="management-dialog-shell">
@@ -216,82 +176,6 @@
   </div>
 </dialog>
 
-<section class="panel">
-  <h3>Connection Details</h3>
-  <dl class="detail-list dashboard-detail-list">
-    <div>
-      <dt>Version</dt>
-      <dd>{{ server_overview.server_version }}</dd>
-    </div>
-    <div>
-      <dt>MySQL Shell</dt>
-      <dd>{{ server_overview.mysql_shell_version }}</dd>
-    </div>
-    <div>
-      <dt>Current User</dt>
-      <dd>{{ server_overview.current_user }}</dd>
-    </div>
-    <div>
-      <dt>Profile</dt>
-      <dd>{{ current_profile_name or "-" }}</dd>
-    </div>
-    <div>
-      <dt>Default DB</dt>
-      <dd>{{ server_overview.default_database }}</dd>
-    </div>
-    <div>
-      <dt>Object Storage</dt>
-      <dd>{{ setup_status.summary }}</dd>
-    </div>
-    <div>
-      <dt>Global Time Zone</dt>
-      <dd>{{ server_overview.global_time_zone }}</dd>
-    </div>
-    <div>
-      <dt>Session Time Zone</dt>
-      <dd>{{ server_overview.session_time_zone }}</dd>
-    </div>
-    <div>
-      <dt>System Time Zone</dt>
-      <dd>{{ server_overview.system_time_zone }}</dd>
-    </div>
-    <div>
-      <dt>Time Zone Tables</dt>
-      <dd>{{ server_overview.time_zone_tables_label }}</dd>
-    </div>
-    <div>
-      <dt>Time Zone Table Rows</dt>
-      <dd>{{ server_overview.time_zone_table_row_count }}</dd>
-    </div>
-    <div>
-      <dt>Server Charset</dt>
-      <dd>{{ server_overview.server_charset }}</dd>
-    </div>
-    <div>
-      <dt>Server Collation</dt>
-      <dd>{{ server_overview.server_collation }}</dd>
-    </div>
-    <div>
-      <dt>Global SQL Mode</dt>
-      <dd><code>{{ server_overview.global_sql_mode or "-" }}</code></dd>
-    </div>
-    <div>
-      <dt>Session SQL Mode</dt>
-      <dd><code>{{ server_overview.session_sql_mode or "-" }}</code></dd>
-    </div>
-    <div>
-      <dt>Current Connections</dt>
-      <dd>{{ server_overview.current_connection_count }}</dd>
-    </div>
-    <div>
-      <dt>Max Connections</dt>
-      <dd>{{ server_overview.max_connections }}</dd>
-    </div>
-  </dl>
-  {% if server_overview.time_zone_tables_error %}
-  <p class="helper-text error-text">{{ server_overview.time_zone_tables_error }}</p>
-  {% endif %}
-</section>
 {% endif %}
 
 {% if dashboard_tab == 'security' %}
@@ -738,6 +622,79 @@
 </section>
 {% endif %}
 
+{% if dashboard_tab == 'health-monitor' %}
+{% set health = server_overview.health_monitor %}
+<section class="panel">
+  <div class="panel-header">
+    <h3>Health Monitor</h3>
+    {% if health.available %}
+    <a class="button" href="{{ url_for('mysql_dashboard_page', dashboard_tab='health-monitor') }}">Refresh</a>
+    {% endif %}
+  </div>
+  {% if not health.available %}
+  <p class="helper-text">Health Monitor is unavailable on this connection.</p>
+  {% else %}
+  {% if health.widgets %}
+  <div class="info-grid">
+    {% for widget in health.widgets %}
+    <article class="dashboard-compact-card">
+      <h4>{{ widget.label }}</h4>
+      <strong class="metric-value metric-value-compact">{{ widget.percent }}%</strong>
+      <meter class="health-usage-meter" min="0" max="100" value="{{ widget.percent }}" aria-label="{{ widget.label }}">{{ widget.percent }}%</meter>
+      <span class="helper-text">Latest sample {{ widget.end }}</span>
+      {% if widget.points %}
+      <svg class="chart-svg" viewBox="0 0 360 142" role="img" aria-label="{{ widget.label }} trend, {{ widget.start }} to {{ widget.end }}, on a 0 to 100 percent scale">
+        <line class="chart-gridline" x1="36" x2="348" y1="18" y2="18"></line>
+        <line class="chart-gridline" x1="36" x2="348" y1="68" y2="68"></line>
+        <line class="chart-axis-line" x1="36" x2="348" y1="118" y2="118"></line>
+        <text class="chart-axis-label" x="2" y="22">100%</text>
+        <text class="chart-axis-label" x="9" y="72">50%</text>
+        <text class="chart-axis-label" x="16" y="122">0%</text>
+        <polyline class="chart-line health-usage-line" points="{{ widget.points }}"></polyline>
+        <text class="chart-axis-label" x="36" y="136">{{ widget.start }}</text>
+        <text class="chart-axis-label" x="348" y="136" text-anchor="end">{{ widget.end }}</text>
+      </svg>
+      {% endif %}
+    </article>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="helper-text">No usable filesystem or memory samples are available yet.</p>
+  {% endif %}
+  {% for error in health.errors %}
+  <p class="helper-text error-text">{{ error }}</p>
+  {% endfor %}
+</section>
+
+<section class="panel dashboard-security-stack">
+  <article class="dashboard-compact-card">
+    <h4>Collector Status</h4>
+    {{ render_dashboard_report_table({"columns": ["name", "value"], "rows": health.status}, "No Health Monitor status variables are visible.") }}
+  </article>
+  <article class="dashboard-compact-card">
+    <h4>Configuration</h4>
+    {{ render_dashboard_report_table({"columns": ["name", "value"], "rows": health.configuration}, "No Health Monitor configuration variables are visible.") }}
+  </article>
+</section>
+
+{% if health.reports %}
+<section class="panel dashboard-security-stack">
+  <h3>Performance Schema</h3>
+  {% for item in health.reports %}
+  <details class="dashboard-compact-card">
+    <summary>{{ item.label }}</summary>
+    {% if item.report.error %}
+    <p class="helper-text error-text">{{ item.report.error }}</p>
+    {% else %}
+    {{ render_dashboard_report_table(item.report, "No samples returned.") }}
+    {% endif %}
+  </details>
+  {% endfor %}
+</section>
+{% endif %}
+{% endif %}
+{% endif %}
+
 {% if dashboard_tab == 'replication' %}
 <section class="panel">
   <div class="panel-header">
@@ -877,7 +834,7 @@
 </section>
 {% endif %}
 
-{% if dashboard_tab in ['server-database', 'heatwave'] %}
+{% if dashboard_tab == 'heatwave' %}
 <section class="panel">
   <div class="panel-header">
     <h3>Database Inventory</h3>

@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from jinja2 import Environment, FileSystemLoader
 
-from modules import dashboard_queries
+from modules import dashboard_queries, heatwave_version_updates
 
 
 class ReportSectionParser(HTMLParser):
@@ -70,18 +70,63 @@ class DashboardExportReportTests(unittest.TestCase):
 
     def test_export_log_limit_is_capped_at_two_thousand(self):
         with (
-            patch.object(dashboard_queries, "fetch_scalar", side_effect=["9.0", "db-host"]),
+            patch.object(dashboard_queries, "execute_query", return_value=[
+                {"Variable_name": "version", "Value": "9.7.4-cloud"},
+                {"Variable_name": "version_with_update", "Value": "9.7.4.1-cloud"},
+            ]) as execute_query,
+            patch.object(dashboard_queries, "fetch_scalar", return_value="db-host"),
+            patch.object(dashboard_queries, "fetch_dashboard_health_monitor", return_value={"available": False}),
             patch.object(dashboard_queries, "fetch_recent_error_log_rows", return_value=[]) as fetch_logs,
             patch.object(dashboard_queries, "empty_replication_overview_info", return_value={}),
             patch.object(dashboard_queries, "get_session_profile", return_value={"host": "db", "port": 3306}),
         ):
-            dashboard_queries.fetch_server_overview(
+            overview = dashboard_queries.fetch_server_overview(
                 recent_error_log_limit=5000,
                 sections={"logs"},
             )
 
+        self.assertEqual(overview["server_version"], "9.7.4.1-cloud")
+        self.assertEqual(overview["server_base_version"], "9.7.4-cloud")
+        execute_query.assert_called_once_with("SHOW GLOBAL VARIABLES LIKE %s", ["version%"])
         self.assertEqual(fetch_logs.call_args.kwargs["limit"], 2000)
         self.assertEqual(fetch_logs.call_args.kwargs["priorities"], [])
+
+    def test_dashboard_falls_back_to_standard_server_version(self):
+        with (
+            patch.object(dashboard_queries, "execute_query", return_value=[
+                {"Variable_name": "version", "Value": "8.4.8"},
+            ]),
+            patch.object(dashboard_queries, "fetch_scalar", return_value="db-host") as fetch_scalar,
+            patch.object(dashboard_queries, "fetch_dashboard_health_monitor", return_value={"available": False}),
+            patch.object(dashboard_queries, "fetch_recent_error_log_rows", return_value=[]),
+            patch.object(dashboard_queries, "empty_replication_overview_info", return_value={}),
+            patch.object(dashboard_queries, "get_session_profile", return_value={"host": "db", "port": 3306}),
+        ):
+            overview = dashboard_queries.fetch_server_overview(sections={"logs"})
+
+        self.assertEqual(overview["server_version"], "8.4.8")
+        self.assertEqual(overview["server_base_version"], "8.4.8")
+        fetch_scalar.assert_called_once_with("SELECT @@hostname", default="-")
+
+    def test_heatwave_patch_status_compares_installed_and_published_updates(self):
+        self.addCleanup(heatwave_version_updates._heatwave_published_patches.cache_clear)
+        with patch.object(heatwave_version_updates, "urlopen") as urlopen:
+            urlopen.return_value.__enter__.return_value.read.return_value = (
+                b"<p>HeatWave now includes the MySQL Critical Security Patch Updates (CSPUs) "
+                b"26.10.0.1, <code>9.7.4.1</code>, and 8.4.13.1 in versions 26.10.0, 9.7.4, and ...</p>"
+                b"<p>A separate announcement refers to 9.7.4.9.</p>"
+            )
+            for installed, expected in (
+                ("9.7.4.0-cloud", "Update available — 9.7.4.1"),
+                ("9.7.4.1-cloud", "No newer patch in OCI release notes"),
+                ("9.7.4.10-cloud", "No newer patch in OCI release notes"),
+                ("9.7.2.0-cloud", "Update availability unknown"),
+                ("9.7.4-cloud", "Installed update level unavailable"),
+                ("9.7.4.0", ""),
+            ):
+                with self.subTest(installed=installed):
+                    self.assertEqual(heatwave_version_updates.heatwave_patch_status(installed), expected)
+            urlopen.assert_called_once()
 
     def test_export_template_contract(self):
         root = Path(__file__).resolve().parents[1]

@@ -1,6 +1,15 @@
 # DBConsole Version History
 
-Version summary from `1.0.2a` to `1.1.20`.
+Version summary from `1.0.2a` to `1.1.21`.
+
+## 1.1.21 Summary
+
+Version `1.1.21` reorganizes the Admin Dashboard and adds component-aware server health monitoring.
+
+- The Server & Database overview groups connection details and shows connections, InnoDB buffer pool usage, uptime, network traffic, and host usage where available.
+- Database Inventory ranks visible user schemas by estimated size, with counts for tables, missing primary keys, views, procedures, functions, events, and triggers. The overview also shows the event scheduler state and the latest eight warnings or errors from the past hour.
+- The dashboard and HTML export prefer the full installed version from `version_with_update` when available. The dashboard compares HeatWave patch levels with OCI's published patch notices for the same release line.
+- The Health Monitor tab appears when the component is detected and displays disk and memory gauges, trends, collector status, configuration, and available Performance Schema metrics.
 
 ## 1.1.20 Summary
 

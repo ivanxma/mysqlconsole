@@ -153,12 +153,18 @@
     <div class="meta-card"><span class="label">Profile</span><span class="value">{{ current_profile_name or "-" }}</span></div>
     <div class="meta-card"><span class="label">Endpoint</span><span class="value">{{ server_overview.connection_endpoint }}</span></div>
     <div class="meta-card"><span class="label">@@hostname</span><span class="value">{{ server_overview.server_hostname }}</span></div>
-    <div class="meta-card"><span class="label">@@version</span><span class="value">{{ server_overview.server_version }}</span></div>
+    <div class="meta-card"><span class="label">Server Version</span><span class="value">{{ server_overview.server_version }}</span></div>
   </div>
 
   <h2>Connection Details</h2>
   <div class="detail-grid">
-    <div class="detail-card"><span class="label">Server Version</span><span class="value">{{ server_overview.server_version }}</span></div>
+    <div class="detail-card"><span class="label">Installed Version</span><span class="value">{{ server_overview.server_version }}</span></div>
+    {% if server_overview.server_base_version != server_overview.server_version %}
+    <div class="detail-card"><span class="label">Base Version</span><span class="value">{{ server_overview.server_base_version }}</span></div>
+    {% endif %}
+    {% if server_overview.heatwave_patch_status %}
+    <div class="detail-card"><span class="label">HeatWave Patch</span><span class="value"><a href="{{ server_overview.heatwave_release_notes_url }}">{{ server_overview.heatwave_patch_status }}</a></span></div>
+    {% endif %}
     <div class="detail-card"><span class="label">MySQL Shell</span><span class="value">{{ server_overview.mysql_shell_version }}</span></div>
     <div class="detail-card"><span class="label">Current User</span><span class="value">{{ server_overview.current_user }}</span></div>
     <div class="detail-card"><span class="label">Default DB</span><span class="value">{{ server_overview.default_database }}</span></div>

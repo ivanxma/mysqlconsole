@@ -41,7 +41,7 @@ def register_dashboard_routes(app, deps):
         dashboard_tab = str(request.args.get("dashboard_tab", "server-database")).strip().lower()
         if dashboard_tab == "error-log":
             dashboard_tab = "logs"
-        if dashboard_tab not in {"server-database", "logs", "security", "heatwave", "replication"}:
+        if dashboard_tab not in {"server-database", "logs", "security", "heatwave", "replication", "health-monitor"}:
             dashboard_tab = "server-database"
         selected_error_log_priorities = deps["normalize_error_log_priorities"](request.args.getlist("error_prio"))
         selected_error_log_period = deps["normalize_error_log_period"](request.args.get("error_period"))

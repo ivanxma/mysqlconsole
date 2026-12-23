@@ -1,5 +1,9 @@
 import re
+from datetime import datetime
 
+from mysql.connector import Error as MySQLError
+
+from modules.heatwave_version_updates import HEATWAVE_RELEASE_NOTES_URL, heatwave_patch_status
 from modules.mysqlsh_runner import mysqlsh_version_label
 
 
@@ -9,6 +13,18 @@ ERROR_LOG_PERIOD_OPTIONS = (
     {"value": "2h", "label": "2 hours", "hours": 2},
     {"value": "1d", "label": "1 day", "hours": 24},
     {"value": "all", "label": "ALL", "hours": None},
+)
+
+HEALTH_MONITOR_REPORTS = (
+    ("health_block_device", "Filesystem Usage", 30, True),
+    ("health_system_memory", "Host Memory Samples", 30, True),
+    ("health_process_memory", "MySQL Process Memory Samples", 30, True),
+    ("disk_forecast_summary", "Disk Forecast Summary", 10, True),
+    ("disk_forecast", "Disk Usage Forecasts", 12, True),
+    ("system_cpu_stats", "Current CPU Statistics", 50, False),
+    ("system_disk_stats", "Current Disk I/O", 50, False),
+    ("system_memory_stats", "Current System Memory", 50, False),
+    ("system_process_stats", "Current MySQL Process Statistics", 50, False),
 )
 
 _execute_query = None
@@ -165,7 +181,9 @@ def fetch_database_inventory():
           COALESCE(table_stats.data_bytes, 0) AS data_bytes_value,
           COALESCE(table_stats.index_bytes, 0) AS index_bytes_value,
           COALESCE(table_stats.total_bytes, 0) AS total_bytes_value,
-          COALESCE(routine_stats.routine_count, 0) AS routine_count_value
+          COALESCE(routine_stats.routine_count, 0) AS routine_count_value,
+          COALESCE(routine_stats.procedure_count, 0) AS procedure_count_value,
+          COALESCE(routine_stats.function_count, 0) AS function_count_value
         FROM information_schema.schemata AS s
         LEFT JOIN (
           SELECT
@@ -184,7 +202,9 @@ def fetch_database_inventory():
         LEFT JOIN (
           SELECT
             routine_schema,
-            SUM(CASE WHEN routine_type IN ('PROCEDURE', 'FUNCTION') THEN 1 ELSE 0 END) AS routine_count
+            SUM(CASE WHEN routine_type IN ('PROCEDURE', 'FUNCTION') THEN 1 ELSE 0 END) AS routine_count,
+            SUM(CASE WHEN routine_type = 'PROCEDURE' THEN 1 ELSE 0 END) AS procedure_count,
+            SUM(CASE WHEN routine_type = 'FUNCTION' THEN 1 ELSE 0 END) AS function_count
           FROM information_schema.routines
           GROUP BY routine_schema
         ) AS routine_stats
@@ -207,6 +227,8 @@ def fetch_database_inventory():
                 "view_count": row["view_count_value"] or 0,
                 "routine_count": row["routine_count_value"] or 0,
                 "procedure_count": row["routine_count_value"] or 0,
+                "stored_procedure_count": row["procedure_count_value"] or 0,
+                "function_count": row["function_count_value"] or 0,
                 "data_bytes": row["data_bytes_value"] or 0,
                 "index_bytes": row["index_bytes_value"] or 0,
                 "total_bytes": total_bytes,
@@ -634,6 +656,115 @@ def fetch_all_show_variable_rows(kind):
     return rows
 
 
+def _health_usage_widget(label, rows):
+    samples = {}
+    for row in rows:
+        sample = {name.lower(): value for name, value in row.items()}
+        timestamp = sample.get("timestamp")
+        try:
+            percent = float(sample.get("use_percent"))
+        except (TypeError, ValueError):
+            continue
+        if isinstance(timestamp, datetime) and 0 <= percent <= 100:
+            samples.setdefault(timestamp, percent)
+    if not samples:
+        return None
+
+    ordered = sorted(samples.items())
+    start, end = ordered[0][0], ordered[-1][0]
+    duration = (end - start).total_seconds()
+    points = ""
+    if duration:
+        points = " ".join(
+            f"{36 + (timestamp - start).total_seconds() / duration * 312:.2f},{18 + (100 - percent):.2f}"
+            for timestamp, percent in ordered
+        )
+    return {
+        "label": label,
+        "percent": round(ordered[-1][1], 1),
+        "points": points,
+        "start": start.strftime("%m-%d %H:%M:%S"),
+        "end": end.strftime("%m-%d %H:%M:%S"),
+    }
+
+
+def fetch_dashboard_health_monitor(*, include_details=False, installed_components=None):
+    health = {"available": False, "configuration": [], "status": [], "reports": [], "widgets": [], "errors": []}
+    try:
+        health["configuration"] = [
+            row for row in fetch_show_variable_rows("VARIABLES", ("health_monitor.%",))
+            if row["name"].lower().startswith("health_monitor.")
+        ]
+    except MySQLError as error:
+        health["errors"].append(f"Configuration: {error}")
+
+    if health["configuration"] and not include_details:
+        health["available"] = True
+        return health
+
+    table_names = [name for name, *_ in HEALTH_MONITOR_REPORTS]
+    placeholders = ", ".join(["%s"] * len(table_names))
+    try:
+        available_tables = {
+            row["table_name_value"]
+            for row in execute_query(
+                "SELECT TABLE_NAME AS table_name_value FROM information_schema.TABLES "
+                f"WHERE TABLE_SCHEMA = 'performance_schema' AND TABLE_NAME IN ({placeholders})",
+                table_names,
+            )
+        }
+    except MySQLError as error:
+        available_tables = set()
+        health["errors"].append(f"Performance Schema: {error}")
+
+    health["available"] = bool(health["configuration"] or available_tables)
+    if not health["available"]:
+        try:
+            if installed_components is None:
+                installed_components = fetch_installed_component_rows()
+            health["available"] = any(
+                row["component_name"].lower() == "component_health_monitor"
+                for row in installed_components
+            )
+        except MySQLError:
+            pass
+    if not health["available"] or not include_details:
+        return health
+
+    try:
+        status_rows = execute_query(
+            """
+            SHOW GLOBAL STATUS
+            WHERE Variable_name IN (
+                'offline_mode_disk_full', 'super_read_only_disk_full', 'recovery_cycles',
+                'disk_forecaster_run_mode', 'disk_forecaster_test_state'
+            ) OR Variable_name LIKE %s
+            """,
+            ["health_monitor.%"],
+        )
+        health["status"] = [_normalize_show_variable_row(row) for row in status_rows]
+    except MySQLError as error:
+        health["errors"].append(f"Status: {error}")
+
+    reports_by_table = {}
+    for name, label, limit, sort_by_timestamp in HEALTH_MONITOR_REPORTS:
+        if name not in available_tables:
+            continue
+        order = " ORDER BY `TIMESTAMP` DESC" if sort_by_timestamp else ""
+        try:
+            report = run_report_query(f"SELECT * FROM performance_schema.`{name}`{order} LIMIT {limit}")
+        except MySQLError as error:
+            report = {"error": str(error), "rows": [], "columns": []}
+        reports_by_table[name] = report
+        health["reports"].append({"label": label, "report": report})
+
+    for name, label in (("health_block_device", "Filesystem Used"), ("health_system_memory", "Host Memory Used")):
+        widget = _health_usage_widget(label, reports_by_table.get(name, {}).get("rows", []))
+        if widget:
+            health["widgets"].append(widget)
+    return health
+
+
 def _is_on_value(value):
     return str(value or "").strip().upper() in {"1", "ON", "YES", "TRUE", "ENABLED", "ACTIVE", "FORCE"}
 
@@ -892,6 +1023,8 @@ def fetch_recent_error_log_rows(hours=24, limit=50, priorities=None, error_code=
 
     if not logged_column or not data_column:
         raise ValueError("Unable to determine required columns for performance_schema.error_log.")
+    if normalized_priorities and not prio_column:
+        raise ValueError("The error log does not expose message priorities on this server.")
 
     selected_columns = [f"{quote_identifier(logged_column)} AS logged_value"]
     if prio_column:
@@ -915,7 +1048,7 @@ def fetch_recent_error_log_rows(hours=24, limit=50, priorities=None, error_code=
             logged_column=quote_identifier(logged_column),
         )
         params.append(int(hours))
-    if prio_column and normalized_priorities:
+    if normalized_priorities:
         sql += " AND UPPER(COALESCE({priority_column}, '')) IN ({placeholders})".format(
             priority_column=quote_identifier(prio_column),
             placeholders=", ".join(["%s"] * len(normalized_priorities)),
@@ -955,6 +1088,102 @@ def fetch_mysql_shell_version():
     return mysqlsh_version_label()
 
 
+def fetch_dashboard_schema_object_counts():
+    rows = execute_query(
+        """
+        SELECT event_schema AS schema_name, 'event_count' AS metric, COUNT(*) AS object_count
+        FROM information_schema.events
+        GROUP BY event_schema
+        UNION ALL
+        SELECT trigger_schema, 'trigger_count', COUNT(*)
+        FROM information_schema.triggers
+        GROUP BY trigger_schema
+        UNION ALL
+        SELECT t.table_schema, 'missing_primary_key_count', COUNT(*)
+        FROM information_schema.tables AS t
+        WHERE t.table_type = 'BASE TABLE'
+          AND t.table_schema NOT IN ('mysql', 'information_schema', 'performance_schema', 'sys')
+          AND NOT EXISTS (
+            SELECT 1 FROM information_schema.statistics AS i
+            WHERE i.table_schema = t.table_schema
+              AND i.table_name = t.table_name
+              AND i.index_name = 'PRIMARY'
+          )
+        GROUP BY t.table_schema
+        """,
+        use_secondary_engine="OFF",
+    )
+    counts = {}
+    for row in rows:
+        counts.setdefault(row["schema_name"], {})[row["metric"]] = int(row["object_count"])
+    return counts
+
+
+def _dashboard_usage_percent(used, capacity):
+    if used is None or not capacity or not 0 <= used <= capacity:
+        return None
+    return round(100 * used / capacity, 1)
+
+
+def fetch_dashboard_server_usage():
+    rows = execute_query(
+        """
+        SHOW GLOBAL STATUS
+        WHERE Variable_name IN (
+            'Threads_connected', 'Threads_running', 'Uptime', 'Questions',
+            'Bytes_received', 'Bytes_sent', 'Innodb_buffer_pool_bytes_data'
+        )
+        """
+    )
+    settings_rows = execute_query(
+        "SHOW GLOBAL VARIABLES WHERE Variable_name IN ('max_connections', 'innodb_buffer_pool_size', 'event_scheduler')"
+    )
+    status = {item["name"].lower(): item["value"] for item in map(_normalize_show_variable_row, rows)}
+    settings = {item["name"].lower(): item["value"] for item in map(_normalize_show_variable_row, settings_rows)}
+
+    status = {key: int(value) for key, value in status.items() if str(value).isdigit()}
+    connections = status.get("threads_connected")
+    max_connections = int(settings.get("max_connections") or 0)
+    pool_size = int(settings.get("innodb_buffer_pool_size") or 0)
+    cached_bytes = status.get("innodb_buffer_pool_bytes_data")
+    uptime = status.get("uptime")
+    uptime_label = "—"
+    if uptime is not None:
+        days, seconds = divmod(uptime, 86400)
+        hours, seconds = divmod(seconds, 3600)
+        minutes = seconds // 60
+        uptime_label = f"{days}d {hours}h {minutes}m" if days else f"{hours}h {minutes}m"
+    return {
+        "connections": connections,
+        "max_connections": max_connections,
+        "connections_percent": _dashboard_usage_percent(connections, max_connections),
+        "threads_running": status.get("threads_running"),
+        "uptime": uptime_label,
+        "questions": status.get("questions"),
+        "bytes_received": _format_bytes(status.get("bytes_received")),
+        "bytes_sent": _format_bytes(status.get("bytes_sent")),
+        "buffer_pool_data": _format_bytes(cached_bytes),
+        "buffer_pool_size": _format_bytes(pool_size) if pool_size else "—",
+        "buffer_pool_percent": _dashboard_usage_percent(cached_bytes, pool_size),
+        "event_scheduler": settings.get("event_scheduler"),
+    }
+
+
+def fetch_dashboard_host_usage():
+    widgets = []
+    for table, label in (("health_block_device", "Filesystem Used"), ("health_system_memory", "Host Memory Used")):
+        try:
+            rows = execute_query(
+                f"SELECT `TIMESTAMP`, `USE_PERCENT` FROM performance_schema.`{table}` ORDER BY `TIMESTAMP` DESC LIMIT 1"
+            )
+        except MySQLError:
+            continue
+        widget = _health_usage_widget(label, rows)
+        if widget:
+            widgets.append(widget)
+    return widgets
+
+
 def fetch_server_overview(
     recent_error_log_priorities=None,
     recent_error_log_period=None,
@@ -968,18 +1197,29 @@ def fetch_server_overview(
     selected_error_log_period = normalize_error_log_period(recent_error_log_period)
     selected_error_log_code = normalize_error_log_code(recent_error_log_code)
     selected_error_log_message_like = normalize_error_log_message_like(recent_error_log_message_like)
-    version = fetch_scalar("SELECT VERSION()", default="-")
+    version_variables = {
+        row["name"].lower(): row["value"]
+        for row in fetch_show_variable_rows("VARIABLES", ("version%",))
+    }
+    base_version = version_variables.get("version") or fetch_scalar("SELECT VERSION()", default="-")
+    version = version_variables.get("version_with_update") or base_version
     hostname = fetch_scalar("SELECT @@hostname", default="-")
     include_server_database = "server-database" in selected_sections
     include_logs = "logs" in selected_sections
     include_security = "security" in selected_sections
     include_heatwave = "heatwave" in selected_sections
     include_replication = "replication" in selected_sections
+    patch_status = heatwave_patch_status(version) if include_server_database else ""
 
     mysql_shell_version = fetch_mysql_shell_version() if include_server_database else "-"
     current_user = default_database = global_time_zone = session_time_zone = system_time_zone = "-"
     global_sql_mode = session_sql_mode = server_charset = server_collation = "-"
     max_connections = current_connection_count = database_count = 0
+    server_usage = {}
+    schema_object_counts = None
+    host_usage = []
+    overview_alert_rows = []
+    overview_alert_error = ""
     table_totals = {}
     total_size_bytes = 0
     innodb_table_rows = []
@@ -1000,17 +1240,21 @@ def fetch_server_overview(
         session_sql_mode = fetch_scalar("SELECT @@SESSION.sql_mode", default="-")
         server_charset = fetch_scalar("SELECT @@character_set_server", default="-")
         server_collation = fetch_scalar("SELECT @@collation_server", default="-")
-        max_connections = fetch_scalar("SELECT @@max_connections", default=0)
-        threads_connected_rows = execute_query("SHOW GLOBAL STATUS LIKE 'Threads_connected'")
-        if threads_connected_rows:
-            thread_row = threads_connected_rows[0]
-            current_connection_count = int(
-                thread_row.get("Value")
-                or thread_row.get("value")
-                or thread_row.get("VARIABLE_VALUE")
-                or thread_row.get("variable_value")
-                or 0
+        server_usage = fetch_dashboard_server_usage()
+        max_connections = server_usage["max_connections"]
+        current_connection_count = server_usage["connections"]
+        try:
+            schema_object_counts = fetch_dashboard_schema_object_counts()
+        except MySQLError:
+            pass
+        try:
+            overview_alert_rows = fetch_recent_error_log_rows(
+                hours=1,
+                limit=8,
+                priorities=("Warning", "Error"),
             )
+        except (MySQLError, ValueError) as error:
+            overview_alert_error = str(error)
         database_count = fetch_scalar(
             """
             SELECT COUNT(*) AS database_count_value
@@ -1081,6 +1325,13 @@ def fetch_server_overview(
         firewall_info = fetch_firewall_security_info(security_features)
         password_info = fetch_password_security_info(security_features)
 
+    health_monitor = fetch_dashboard_health_monitor(
+        include_details="health-monitor" in selected_sections,
+        installed_components=installed_components if include_security else None,
+    )
+    if include_server_database and health_monitor["available"]:
+        host_usage = fetch_dashboard_host_usage()
+
     recent_error_log_rows = []
     recent_error_log_error = ""
     if include_logs:
@@ -1099,6 +1350,9 @@ def fetch_server_overview(
 
     return {
         "server_version": version,
+        "server_base_version": base_version,
+        "heatwave_patch_status": patch_status,
+        "heatwave_release_notes_url": HEATWAVE_RELEASE_NOTES_URL,
         "server_hostname": hostname,
         "mysql_shell_version": mysql_shell_version,
         "current_user": current_user,
@@ -1131,6 +1385,12 @@ def fetch_server_overview(
         "routine_rows": routine_rows,
         "replication_info": replication_info,
         "rapid_status_rows": rapid_status_rows[:10],
+        "health_monitor": health_monitor,
+        "server_usage": server_usage,
+        "host_usage": host_usage,
+        "schema_object_counts": schema_object_counts,
+        "overview_alert_rows": overview_alert_rows,
+        "overview_alert_error": overview_alert_error,
         "installed_components": installed_components,
         "installed_components_error": installed_components_error,
         "installed_component_count": len(installed_components),
